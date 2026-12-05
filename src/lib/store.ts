@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { AppState, ChecklistItem, Settings, Task } from './types';
-import { MIN } from './time';
+import { MIN, dayKey, dayStart, weekStart, windowTime } from './time';
 
 const KEY = 'commit:v1';
 
@@ -25,12 +25,40 @@ export const DEFAULT_SETTINGS: Settings = {
   dayEndHour: 24,
   rolloverHour: 4,
   notifications: false,
+  autoFreeTime: true,
 };
+
+/** Built-in commitment that runs on its own whenever nothing else is being timed. */
+export const FREE_TIME_ID = 'free-time';
+export const FREE_TIME_DEFAULT_MIN = 12 * 60;
+
+function freeTimeTask(order: number): Task {
+  return {
+    id: FREE_TIME_ID,
+    title: 'Free time',
+    color: '#7ee081',
+    committedMin: FREE_TIME_DEFAULT_MIN,
+    notes: 'Runs automatically whenever no other commitment is being timed (during your day window). Stop it to pause it for the rest of today.',
+    checklist: [],
+    doneWeeks: [],
+    createdAt: 0,
+    archived: false,
+    order,
+  };
+}
+
+function withFreeTime(s: AppState): AppState {
+  if (s.tasks.some((t) => t.id === FREE_TIME_ID)) return s;
+  return { ...s, tasks: [...s.tasks, freeTimeTask(s.tasks.reduce((m, t) => Math.max(m, t.order), -1) + 1)] };
+}
+
+/** True when the user has made commitments of their own (Free time doesn't count). */
+export const hasOwnTasks = (s: AppState) => s.tasks.some((t) => t.id !== FREE_TIME_ID);
 
 function initialState(): AppState {
   return {
     version: 1,
-    tasks: [],
+    tasks: [freeTimeTask(0)],
     sessions: [],
     settings: { ...DEFAULT_SETTINGS, capacity: [...DEFAULT_SETTINGS.capacity] },
     timer: null,
@@ -50,7 +78,7 @@ function sanitize(raw: unknown): AppState {
   const r = raw as Partial<AppState>;
   const settings = { ...base.settings, ...(r.settings ?? {}) };
   if (!Array.isArray(settings.capacity) || settings.capacity.length !== 7) settings.capacity = base.settings.capacity;
-  return {
+  return withFreeTime({
     version: 1,
     tasks: Array.isArray(r.tasks)
       ? r.tasks.map((t, i) => ({
@@ -73,7 +101,8 @@ function sanitize(raw: unknown): AppState {
     timer: r.timer && r.timer.taskId && Number.isFinite(r.timer.startedAt) ? r.timer : null,
     notified: r.notified && typeof r.notified === 'object' ? r.notified : {},
     onboarded: Boolean(r.onboarded),
-  };
+    freeSnooze: typeof r.freeSnooze === 'string' ? r.freeSnooze : undefined,
+  });
 }
 
 function load(): AppState {
@@ -242,7 +271,44 @@ export const actions = {
   },
 
   stopTimer(now = Date.now()) {
-    set((s) => ({ ...closeTimer(s, now), timer: null }));
+    set((s) => ({
+      ...closeTimer(s, now),
+      timer: null,
+      // Stopping Free time by hand pauses auto-start for the rest of the day.
+      freeSnooze: s.timer?.taskId === FREE_TIME_ID ? dayKey(now, s.settings) : s.freeSnooze,
+    }));
+  },
+
+  /**
+   * Keep the Free time commitment running whenever nothing else is: start it inside the day window,
+   * close it at the window's end or the moment the weekly commitment is met. Safe to call often.
+   */
+  tickFreeTime(now = Date.now()) {
+    const s = state;
+    const st = s.settings;
+    const task = s.tasks.find((t) => t.id === FREE_TIME_ID);
+    const loggedThisWeek = (at: number) => {
+      const from = weekStart(at, st);
+      return s.sessions.filter((x) => x.taskId === FREE_TIME_ID && x.start >= from).reduce((a, x) => a + x.minutes, 0);
+    };
+
+    if (s.timer?.taskId === FREE_TIME_ID) {
+      const started = s.timer.startedAt;
+      const day = dayStart(started, st);
+      let end = Math.min(now, windowTime(day, st.dayEndHour, st), weekStart(started, st) + 7 * 24 * 60 * MIN);
+      if (task) end = Math.min(end, started + Math.max(0, task.committedMin - loggedThisWeek(started)) * MIN);
+      if (end < now || !task || task.archived || !st.autoFreeTime) {
+        set((x) => ({ ...closeTimer(x, Math.max(started, end)), timer: null }));
+      } else return;
+    }
+
+    const cur = state;
+    if (cur.timer || !task || task.archived || !st.autoFreeTime) return;
+    if (cur.freeSnooze === dayKey(now, st)) return;
+    const day = dayStart(now, st);
+    if (now < windowTime(day, st.dayStartHour, st) || now >= windowTime(day, st.dayEndHour, st)) return;
+    if (loggedThisWeek(now) >= task.committedMin) return;
+    set((x) => ({ ...x, timer: { taskId: FREE_TIME_ID, startedAt: now } }));
   },
 
   discardTimer() {

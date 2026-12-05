@@ -13,6 +13,7 @@ const base: Settings = {
   dayEndHour: 24,
   rolloverHour: 4,
   notifications: false,
+  autoFreeTime: false,
 };
 
 // 2026-11-30 is a Monday.

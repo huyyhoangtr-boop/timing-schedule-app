@@ -43,8 +43,22 @@ body {
   overscroll-behavior-y: none;
 }
 
-body {
-  min-height: 100dvh;
+/* App shell: the document never scrolls (so iOS can't rubber-band the fixed tab bar);
+   only .scroller does. */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+.scroller {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 button,
@@ -80,10 +94,6 @@ textarea {
 }
 
 /* Lenis */
-html.lenis,
-html.lenis body {
-  height: auto;
-}
 .lenis.lenis-smooth {
   scroll-behavior: auto !important;
 }

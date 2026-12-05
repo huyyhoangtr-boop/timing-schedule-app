@@ -52,6 +52,8 @@ export interface Settings {
   /** Sessions before this hour count toward the previous day. */
   rolloverHour: number;
   notifications: boolean;
+  /** Run the built-in Free time commitment whenever no other timer is running (inside the day window). */
+  autoFreeTime: boolean;
 }
 
 export interface AppState {
@@ -63,6 +65,8 @@ export interface AppState {
   /** dedupe keys of nudges that already produced a system notification */
   notified: Record<string, number>;
   onboarded: boolean;
+  /** dayKey on which the user stopped auto Free time by hand — it stays off for the rest of that day. */
+  freeSnooze?: string;
 }
 
 export type PaceStatus = 'done' | 'ahead' | 'on-track' | 'behind' | 'at-risk' | 'idle';
